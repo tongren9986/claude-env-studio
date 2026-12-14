@@ -1,0 +1,16 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/binaries/*.exe
+*.log
+.DS_Store
+.env
+.env.local
+
+# Bundled sidecar binary (re-copied at build time)
+src-tauri/resources/*.exe
+
+# Machine-specific Cargo target dir and stray binaries
+src-tauri/.cargo/config.toml
+*.exe
+release-pack/
