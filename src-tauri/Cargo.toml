@@ -1,6 +1,6 @@
 [package]
 name = "claude-env-studio"
-version = "0.2.0"
+version = "0.2.1"
 description = "Windows-first guided environment setup, managed Mihomo sidecar, and 8-layer network hygiene workbench"
 authors = ["Claude Env Studio"]
 edition = "2021"

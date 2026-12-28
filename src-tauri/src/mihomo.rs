@@ -317,7 +317,7 @@ fn harden_full_clash_yaml(
     raw_yaml: &str,
     req: &ManagedConfigRequest,
 ) -> Result<(String, String, Vec<String>), String> {
-    let normalized = raw_yaml.replace("\r\n", "\n");
+    let normalized = raw_yaml.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.lines().collect();
 
     let strip_keys = [
@@ -339,6 +339,7 @@ fn harden_full_clash_yaml(
 
     let mut kept_lines: Vec<String> = Vec::new();
     let mut skipping_section = false;
+    let mut in_rules_section = false;
     let mut has_proxies = false;
     let mut has_proxy_groups = false;
     let mut has_rules = false;
@@ -359,6 +360,7 @@ fn harden_full_clash_yaml(
         if indent == 0 && !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('-') {
             if let Some(colon_idx) = trimmed.find(':') {
                 let key = trimmed[..colon_idx].trim();
+                in_rules_section = false;
                 if strip_keys.contains(&key) {
                     skipping_section = true;
                     continue;
@@ -370,6 +372,7 @@ fn harden_full_clash_yaml(
                         has_proxy_groups = true;
                     } else if key == "rules" {
                         has_rules = true;
+                        in_rules_section = true;
                         kept_lines.push((*line).to_string());
                         if !injected_rules {
                             for r in &anti_leak_rules {
@@ -386,14 +389,17 @@ fn harden_full_clash_yaml(
         if skipping_section {
             continue;
         }
-        // Avoid duplicating our exact anti-leak rules if already present in source YAML
-        if injected_rules
-            && (trimmed == "- IP-CIDR6,::/0,REJECT,no-resolve"
+        // Normalize rule list indentation (handles 0-space indented YAML from PyYAML/etc.) and deduplicate
+        if in_rules_section && trimmed.starts_with("- ") {
+            if trimmed == "- IP-CIDR6,::/0,REJECT,no-resolve"
                 || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"
                 || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,3478)),REJECT"
                 || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT"
-                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT")
-        {
+                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT"
+            {
+                continue;
+            }
+            kept_lines.push(format!("  {trimmed}"));
             continue;
         }
         kept_lines.push((*line).to_string());
@@ -764,7 +770,7 @@ mod tests {
 
     #[test]
     fn hardens_full_chain_yaml_and_preserves_dialer_proxy() {
-        let sample = "mixed-port: 7890\nipv6: true\nproxies:\n  - name: Relay-US\n    type: vless\n    server: 203.0.113.1\n    port: 443\n  - name: ISP-Exit\n    type: http\n    server: isp.example.com\n    port: 10003\n    dialer-proxy: Relay-US\nproxy-groups:\n  - name: Claude-US\n    type: select\n    proxies:\n      - ISP-Exit\nrules:\n  - MATCH,Claude-US\n";
+        let sample = "\u{feff}mixed-port: 7890\nipv6: true\nproxies:\n- name: Relay-US\n  type: vless\n  server: 203.0.113.1\n  port: 443\n- name: ISP-Exit\n  type: http\n  server: isp.example.com\n  port: 10003\n  dialer-proxy: Relay-US\nproxy-groups:\n- name: Claude-US\n  type: select\n  proxies:\n  - ISP-Exit\nrules:\n- MATCH,Claude-US\n";
         let req = ManagedConfigRequest {
             mixed_port: 43182,
             controller_port: 43192,
@@ -790,7 +796,8 @@ mod tests {
         assert!(!yaml.contains("mixed-port: 7890"));
         assert!(yaml.contains("dialer-proxy: Relay-US"));
         assert!(yaml.contains("AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT"));
-        assert!(yaml.contains("MATCH,Claude-US"));
+        assert!(yaml.contains("  - MATCH,Claude-US"));
+        assert!(!yaml.contains("\n- MATCH,Claude-US"));
         assert!(summary.contains("链式"));
     }
 }
