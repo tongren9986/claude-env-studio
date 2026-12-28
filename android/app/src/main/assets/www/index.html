@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Claude Env Studio · Android</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">🛡️</div>
+      <div>
+        <div class="title">Claude Env Studio <span class="badge">Android 版</span></div>
+        <div class="subtitle">5 步搭好干净、防泄漏的手机 Claude 环境</div>
+      </div>
+    </div>
+    <span class="pill-ok">准备期间不连 Claude</span>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="audit" class="active">1 体检</button>
+    <button data-tab="yaml">2 链式配置</button>
+    <button data-tab="probe">3 防漏测速</button>
+    <button data-tab="protect">4 断线保护</button>
+    <button data-tab="checklist">5 注册清单</button>
+  </nav>
+
+  <main class="container">
+    <!-- Step 1: Device Audit -->
+    <section id="tab-audit" class="card">
+      <div class="card-head">
+        <h2>第 1 步 · 手机现状体检</h2>
+        <button id="btn-audit" class="btn-dark">重新检查</button>
+      </div>
+      <p class="desc">只读检查手机 VPN 接管状态、系统时区、语言和代理客户端（绝不上传数据）。</p>
+      <div id="audit-grid" class="kv-list"></div>
+      <div class="actions-row">
+        <button id="btn-open-flclash" class="btn-outline">打开 / 下载 FlClash</button>
+        <button class="btn-accent" data-go="yaml">下一步：生成链式配置 →</button>
+      </div>
+    </section>
+
+    <!-- Step 2: Chain YAML Generator -->
+    <section id="tab-yaml" class="card" hidden>
+      <div class="card-head">
+        <h2>第 2 步 · 生成防泄漏链式 YAML</h2>
+      </div>
+      <p class="desc">支持「中转节点 + 住宅 IP」串联或整份 Clash YAML 加固，自动避开 7890 端口并内置 IPv6 / QUIC / WebRTC STUN 拦截，可直接分享导入 FlClash。</p>
+
+      <div class="seg" id="yaml-mode">
+        <button data-mode="chain" class="active">中转 + 住宅 IP 串联</button>
+        <button data-mode="full">整份 Clash YAML 加固</button>
+      </div>
+
+      <div id="mode-chain">
+        <label class="field-label">第 1 跳：粘贴中转节点 YAML（支持 Mesl / 机场 / 自建 VPS）</label>
+        <textarea id="in-relay" rows="5" placeholder="粘贴 proxies: 下的节点片段或整份单节点 YAML..."></textarea>
+
+        <label class="field-label">第 2 跳：粘贴独享住宅 IP（格式：主机:端口:用户名:密码）</label>
+        <input id="in-isp" type="password" placeholder="例：isp.example.com:10003:user:pass（仅本地处理）" />
+
+        <div class="row-2">
+          <div>
+            <label class="field-label">住宅出口协议</label>
+            <select id="in-proto">
+              <option value="http">HTTP（推荐，延迟更低）</option>
+              <option value="socks5">SOCKS5（支持 UDP）</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">安全本地端口</label>
+            <input id="in-port" type="number" value="43182" />
+          </div>
+        </div>
+      </div>
+
+      <div id="mode-full" hidden>
+        <label class="field-label">粘贴完整 Clash / Mihomo YAML（保留你的 dialer-proxy 链式组）</label>
+        <textarea id="in-full" rows="8" placeholder="proxies:&#10;  - name: ...&#10;proxy-groups:&#10;  ...&#10;rules:&#10;  - MATCH,..."></textarea>
+      </div>
+
+      <div class="actions-row">
+        <button id="btn-gen-yaml" class="btn-accent">生成加固配置</button>
+        <button id="btn-share-yaml" class="btn-dark" disabled>分享导入 FlClash</button>
+        <button id="btn-copy-yaml" class="btn-outline" disabled>复制 YAML</button>
+      </div>
+
+      <div id="yaml-preview-wrap" hidden>
+        <div class="preview-note" id="yaml-summary"></div>
+        <pre id="yaml-preview" class="code-box"></pre>
+      </div>
+    </section>
+
+    <!-- Step 3: Live Neutral Probe -->
+    <section id="tab-probe" class="card" hidden>
+      <div class="card-head">
+        <h2>第 3 步 · 防泄漏实时检测</h2>
+        <button id="btn-probe" class="btn-accent">一键检测网络</button>
+      </div>
+      <p class="desc">请先在 FlClash 中开启刚导入的链式节点再点检测。全程仅连公共检测站，绝不接触 Claude，界面隐藏明文 IP。</p>
+      <div id="probe-summary" class="banner" hidden></div>
+      <div id="probe-list" class="kv-list"></div>
+      <div class="actions-row">
+        <button id="btn-open-ipcoffee" class="btn-outline">在浏览器测 ip.net.coffee/claude</button>
+        <button class="btn-dark" data-go="protect">下一步：系统断线保护 →</button>
+      </div>
+    </section>
+
+    <!-- Step 4: Native Android Killswitch & Timezone -->
+    <section id="tab-protect" class="card" hidden>
+      <div class="card-head">
+        <h2>第 4 步 · 断线保护 & 时区对齐</h2>
+      </div>
+      <p class="desc">利用安卓系统自带的「始终开启 VPN」实现真正的内核级断代理自动断网，不依赖第三方插件。</p>
+
+      <div class="tip-card">
+        <h3>1. 开启安卓系统级防断线直连（必开）</h3>
+        <ol>
+          <li>点下方「打开系统 VPN 设置」；</li>
+          <li>点 <strong>FlClash</strong> 右侧的齿轮图标；</li>
+          <li>打开 <strong>「始终开启 VPN」</strong>；</li>
+          <li>打开 <strong>「阻止不使用 VPN 的连接」</strong>（断代理立刻断网，零国内直连泄露）。</li>
+        </ol>
+        <button id="btn-vpn-settings" class="btn-accent">一键打开系统 VPN 设置</button>
+      </div>
+
+      <div class="tip-card">
+        <h3>2. 对齐手机时区与出口一致</h3>
+        <p id="tz-compare" class="desc">当前检测后会自动比对手机时区与代理出口时区。</p>
+        <ol>
+          <li>点下方「打开日期与时间设置」；</li>
+          <li>关闭 <strong>「自动设置时区」</strong>；</li>
+          <li>手动将时区改为与第 3 步出口一致的地区（例如纽约选 <code>UTC-05:00 东部时间</code>）。</li>
+        </ol>
+        <button id="btn-date-settings" class="btn-dark">一键打开日期与时间设置</button>
+      </div>
+    </section>
+
+    <!-- Step 5: Safe Registration & Usage Checklist -->
+    <section id="tab-checklist" class="card" hidden>
+      <div class="card-head">
+        <h2>第 5 步 · 安全注册与使用清单</h2>
+      </div>
+      <p class="desc">人工最后核对一遍，守住下面 5 条能避开绝大多数风控误杀：</p>
+      <ul class="checklist" id="checklist-items">
+        <li><label><input type="checkbox" /> <strong>只开一个代理软件</strong>：已彻底关闭 Mesl 等其他 VPN，仅保留 FlClash 运行链式节点。</label></li>
+        <li><label><input type="checkbox" /> <strong>已开系统级防断线</strong>：已在安卓 VPN 设置中打开「始终开启 VPN + 阻止不使用 VPN 的连接」。</label></li>
+        <li><label><input type="checkbox" /> <strong>浏览器复核全绿</strong>：已在干净浏览器打开 <code>ip.net.coffee/claude</code> 确认三出口一致、DNS 与 WebRTC 全绿，并清空了历史记录。</label></li>
+        <li><label><input type="checkbox" /> <strong>时区完全一致</strong>：手机系统时区与代理出口地区一致，且已关闭自动时区。</label></li>
+        <li><label><input type="checkbox" /> <strong>设备干净与节点固定</strong>：不在曾被封号/反复触发验证的旧设备上登录新号；后续长期固定使用当前独享住宅出口，不跨国乱切。</label></li>
+      </ul>
+      <div class="actions-row">
+        <button id="btn-open-ipcoffee-2" class="btn-accent">打开 ip.net.coffee/claude 终检</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
