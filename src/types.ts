@@ -68,6 +68,7 @@ export interface ManagedConfigRequest {
   relay: RelayNodeInput;
   socksExit: SocksExitInput | null;
   useChain: boolean;
+  fullRawYaml?: string;
 }
 
 export interface ManagedConfigResult {

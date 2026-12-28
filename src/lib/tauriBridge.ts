@@ -149,7 +149,7 @@ rules:
       configExists: previewConfigGenerated,
       configPath: "%LOCALAPPDATA%\\ClaudeEnvStudio\\mihomo\\config.yaml",
       tunActive: previewMihomoRunning,
-      mixedPort: 17897,
+      mixedPort: 43182,
       message: previewMihomoRunning
         ? "托管 Mihomo 内核运行中（预览模拟状态）"
         : "托管 Mihomo 内核未启动（预览模式）",

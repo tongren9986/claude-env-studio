@@ -84,6 +84,8 @@ pub struct ManagedConfigRequest {
     pub relay: RelayNodeInput,
     pub socks_exit: Option<SocksExitInput>,
     pub use_chain: bool,
+    #[serde(default)]
+    pub full_raw_yaml: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

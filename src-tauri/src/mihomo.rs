@@ -20,8 +20,8 @@ impl Default for ManagedMihomoProcess {
     fn default() -> Self {
         Self {
             child: None,
-            mixed_port: 17897,
-            controller_port: 19097,
+            mixed_port: 43182,
+            controller_port: 43192,
         }
     }
 }
@@ -66,6 +66,17 @@ fn sanitize_yaml_str(input: &str) -> String {
 pub fn generate_managed_config(req: &ManagedConfigRequest) -> Result<ManagedConfigResult, String> {
     let mut warnings = Vec::new();
     let cfg_path = managed_config_path()?;
+
+    // Mode 4: Full Clash/Mihomo YAML import (preserves multi-node & dialer-proxy chains while injecting hardening)
+    if let Some(raw_full) = req.full_raw_yaml.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (full_yaml, active_route_summary, mut extra_warnings) =
+            harden_full_clash_yaml(raw_full, req)?;
+        warnings.append(&mut extra_warnings);
+        if !req.strict_route {
+            warnings.push("strict-route 未开启，建议开启作为故障防直连第二道防线。".to_string());
+        }
+        return finalize_and_write_config(&cfg_path, &full_yaml, active_route_summary, warnings);
+    }
 
     let mut proxy_blocks: Vec<String> = Vec::new();
     let mut group_members: Vec<String> = Vec::new();
@@ -238,14 +249,14 @@ dns:
     - '*.msftncsi.com'
     - 'www.msftconnecttest.com'
   default-nameserver:
-    - 1.1.1.1
-    - 8.8.8.8
+    - 223.5.5.5
+    - 119.29.29.29
   nameserver:
     - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
+    - https://dns.google/dns-query
   proxy-server-nameserver:
-    - 1.1.1.1
-    - 8.8.8.8
+    - https://dns.alidns.com/dns-query
+    - 223.5.5.5
 
 proxies:
 {proxies}
@@ -258,6 +269,10 @@ proxy-groups:
 
 rules:
   - IP-CIDR6,::/0,REJECT,no-resolve
+  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  - AND,((NETWORK,UDP),(DST-PORT,3478)),REJECT
+  - AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT
+  - AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT
   - MATCH,Claude Exit
 "#,
         mixed_port = req.mixed_port,
@@ -268,20 +283,25 @@ rules:
         members = members_yaml
     );
 
-    // Backup previous managed config if present
+    finalize_and_write_config(&cfg_path, &full_yaml, active_route_summary, warnings)
+}
+
+fn finalize_and_write_config(
+    cfg_path: &Path,
+    full_yaml: &str,
+    active_route_summary: String,
+    warnings: Vec<String>,
+) -> Result<ManagedConfigResult, String> {
     if cfg_path.exists() {
         let bak_path = cfg_path.with_extension("yaml.bak");
-        let _ = fs::copy(&cfg_path, &bak_path);
+        let _ = fs::copy(cfg_path, &bak_path);
     }
 
-    fs::write(&cfg_path, full_yaml.as_bytes()).map_err(|e| format!("写入托管配置失败: {e}"))?;
+    fs::write(cfg_path, full_yaml.as_bytes()).map_err(|e| format!("写入托管配置失败: {e}"))?;
 
-    // Readback SHA-256 verification
-    let readback = fs::read(&cfg_path).map_err(|e| format!("回读配置失败: {e}"))?;
+    let readback = fs::read(cfg_path).map_err(|e| format!("回读配置失败: {e}"))?;
     let hash = hex::encode(Sha256::digest(&readback));
-
-    // Redact sensitive fields for UI preview
-    let masked_preview = redact_yaml_secrets(&full_yaml);
+    let masked_preview = redact_yaml_secrets(full_yaml);
 
     Ok(ManagedConfigResult {
         config_path: cfg_path.to_string_lossy().to_string(),
@@ -291,6 +311,206 @@ rules:
         warnings,
         auto_restarted: false,
     })
+}
+
+fn harden_full_clash_yaml(
+    raw_yaml: &str,
+    req: &ManagedConfigRequest,
+) -> Result<(String, String, Vec<String>), String> {
+    let normalized = raw_yaml.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+
+    let strip_keys = [
+        "mixed-port",
+        "port",
+        "socks-port",
+        "redir-port",
+        "tproxy-port",
+        "allow-lan",
+        "mode",
+        "ipv6",
+        "unified-delay",
+        "log-level",
+        "external-controller",
+        "secret",
+        "tun",
+        "dns",
+    ];
+
+    let mut kept_lines: Vec<String> = Vec::new();
+    let mut skipping_section = false;
+    let mut has_proxies = false;
+    let mut has_proxy_groups = false;
+    let mut has_rules = false;
+    let mut injected_rules = false;
+
+    let anti_leak_rules = [
+        "  - IP-CIDR6,::/0,REJECT,no-resolve",
+        "  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+        "  - AND,((NETWORK,UDP),(DST-PORT,3478)),REJECT",
+        "  - AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT",
+        "  - AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT",
+    ];
+
+    for line in &lines {
+        let trimmed = line.trim();
+        let indent = line.len() - line.trim_start_matches(' ').len();
+
+        if indent == 0 && !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('-') {
+            if let Some(colon_idx) = trimmed.find(':') {
+                let key = trimmed[..colon_idx].trim();
+                if strip_keys.contains(&key) {
+                    skipping_section = true;
+                    continue;
+                } else {
+                    skipping_section = false;
+                    if key == "proxies" {
+                        has_proxies = true;
+                    } else if key == "proxy-groups" {
+                        has_proxy_groups = true;
+                    } else if key == "rules" {
+                        has_rules = true;
+                        kept_lines.push((*line).to_string());
+                        if !injected_rules {
+                            for r in &anti_leak_rules {
+                                kept_lines.push((*r).to_string());
+                            }
+                            injected_rules = true;
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if skipping_section {
+            continue;
+        }
+        // Avoid duplicating our exact anti-leak rules if already present in source YAML
+        if injected_rules
+            && (trimmed == "- IP-CIDR6,::/0,REJECT,no-resolve"
+                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"
+                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,3478)),REJECT"
+                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT"
+                || trimmed == "- AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT")
+        {
+            continue;
+        }
+        kept_lines.push((*line).to_string());
+    }
+
+    if !has_proxies {
+        return Err("导入的完整 YAML 中未找到 `proxies:` 节点列表，请确认选择了有效的 Clash 配置文件。".to_string());
+    }
+
+    let body = kept_lines.join("\n").trim().to_string();
+    let mut tail = String::new();
+    let mut warnings = Vec::new();
+
+    if !has_proxy_groups {
+        let name_re = regex::Regex::new(r#"(?m)^\s*-\s*name:\s*["']?([^"'\r\n]+?)["']?\s*$"#).unwrap();
+        let first_name = name_re
+            .captures(&body)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().trim().to_string())
+            .unwrap_or_else(|| "Imported-Proxy".to_string());
+        tail.push_str(&format!(
+            "\n\nproxy-groups:\n  - name: \"Claude Exit\"\n    type: select\n    proxies:\n      - \"{}\"\n",
+            sanitize_yaml_str(&first_name)
+        ));
+        if !has_rules {
+            tail.push_str("\nrules:\n");
+            for r in &anti_leak_rules {
+                tail.push_str(r);
+                tail.push('\n');
+            }
+            tail.push_str("  - MATCH,Claude Exit\n");
+            has_rules = true;
+        }
+    }
+
+    if !has_rules {
+        warnings.push("导入的 YAML 未包含 rules 段，已自动补充全局防漏规则。".to_string());
+        tail.push_str("\n\nrules:\n");
+        for r in &anti_leak_rules {
+            tail.push_str(r);
+            tail.push('\n');
+        }
+        tail.push_str("  - MATCH,PROXY\n");
+    }
+
+    let header = format!(
+        r#"# Generated by Claude Env Studio (Hardened Full-YAML Managed Mode)
+mixed-port: {mixed_port}
+allow-lan: false
+mode: rule
+ipv6: false
+unified-delay: true
+log-level: warning
+external-controller: 127.0.0.1:{ctrl_port}
+
+tun:
+  enable: {enable_tun}
+  stack: gvisor
+  device: ClaudeStudioTun
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: {strict_route}
+  mtu: 1500
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+
+dns:
+  enable: true
+  ipv6: false
+  listen: :53
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter-mode: blacklist
+  respect-rules: true
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - '*.arpa'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.market.xiaomi.com'
+    - 'localhost.ptlogin2.qq.com'
+    - '*.msftncsi.com'
+    - 'www.msftconnecttest.com'
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://1.1.1.1/dns-query
+    - https://dns.google/dns-query
+  proxy-server-nameserver:
+    - https://dns.alidns.com/dns-query
+    - 223.5.5.5
+
+"#,
+        mixed_port = req.mixed_port,
+        ctrl_port = req.controller_port,
+        enable_tun = req.enable_tun,
+        strict_route = req.strict_route,
+    );
+
+    let full_yaml = format!("{header}{body}{tail}\n");
+    let has_chain = body.contains("dialer-proxy:");
+    let summary = if has_chain {
+        format!(
+            "完整链式 YAML 已接管（端口 {}，已自动加固 TUN + 防 DNS / QUIC / WebRTC 泄露）",
+            req.mixed_port
+        )
+    } else {
+        format!(
+            "完整 Clash YAML 已接管（端口 {}，已自动加固 TUN + 防 DNS / QUIC / WebRTC 泄露）",
+            req.mixed_port
+        )
+    };
+
+    Ok((full_yaml, summary, warnings))
 }
 
 fn extract_and_normalize_raw_proxy(raw: &str) -> Result<(String, Option<String>), String> {
@@ -540,5 +760,37 @@ mod tests {
         assert!(norm.contains("      public-key: \"xyz\""));
         assert!(!norm.contains("proxy-groups"));
         assert!(!norm.contains("rules:"));
+    }
+
+    #[test]
+    fn hardens_full_chain_yaml_and_preserves_dialer_proxy() {
+        let sample = "mixed-port: 7890\nipv6: true\nproxies:\n  - name: Relay-US\n    type: vless\n    server: 203.0.113.1\n    port: 443\n  - name: ISP-Exit\n    type: http\n    server: isp.example.com\n    port: 10003\n    dialer-proxy: Relay-US\nproxy-groups:\n  - name: Claude-US\n    type: select\n    proxies:\n      - ISP-Exit\nrules:\n  - MATCH,Claude-US\n";
+        let req = ManagedConfigRequest {
+            mixed_port: 43182,
+            controller_port: 43192,
+            enable_tun: true,
+            strict_route: true,
+            relay: crate::models::RelayNodeInput {
+                enabled: false,
+                name: String::new(),
+                protocol: "raw".to_string(),
+                server: String::new(),
+                port: 443,
+                cipher: None,
+                password_or_uuid: String::new(),
+                udp: true,
+                raw_yaml_snippet: None,
+            },
+            socks_exit: None,
+            use_chain: false,
+            full_raw_yaml: Some(sample.to_string()),
+        };
+        let (yaml, summary, _) = harden_full_clash_yaml(sample, &req).unwrap();
+        assert!(yaml.contains("mixed-port: 43182"));
+        assert!(!yaml.contains("mixed-port: 7890"));
+        assert!(yaml.contains("dialer-proxy: Relay-US"));
+        assert!(yaml.contains("AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT"));
+        assert!(yaml.contains("MATCH,Claude-US"));
+        assert!(summary.contains("链式"));
     }
 }

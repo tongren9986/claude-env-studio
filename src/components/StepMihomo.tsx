@@ -41,12 +41,15 @@ export const StepMihomo: React.FC<Props> = ({
   onPrev,
   onNext,
 }) => {
-  const [mode, setMode] = useState<"chain" | "relay_only" | "socks_only">("chain");
+  const [mode, setMode] = useState<"chain" | "relay_only" | "socks_only" | "full_yaml">("chain");
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [mixedPort, setMixedPort] = useState(17897);
-  const [controllerPort, setControllerPort] = useState(19097);
+  const [mixedPort, setMixedPort] = useState(43182);
+  const [controllerPort, setControllerPort] = useState(43192);
   const [enableTun, setEnableTun] = useState(true);
   const [strictRoute, setStrictRoute] = useState(true);
+  const [fullRawYaml, setFullRawYaml] = useState("");
+  const [fullYamlNote, setFullYamlNote] = useState<string | null>(null);
+  const fullYamlInputRef = useRef<HTMLInputElement | null>(null);
 
   const [relayName, setRelayName] = useState("中转服务器");
   const [relayProtocol, setRelayProtocol] = useState<"ss" | "trojan" | "vless" | "raw">("ss");
@@ -93,9 +96,30 @@ export const StepMihomo: React.FC<Props> = ({
     e.target.value = "";
   };
 
+  const handleImportFullYamlFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result ?? "");
+      if (!content.trim()) {
+        setFullYamlNote("文件内容为空，请检查是否选对了 Clash 配置文件。");
+        return;
+      }
+      setFullRawYaml(content);
+      const hasChain = content.includes("dialer-proxy:");
+      setFullYamlNote(
+        `已读取完整配置「${file.name}」${hasChain ? "（检测到链式代理 dialer-proxy，将完整保留）" : ""}，点下方「保存并生成安全配置」即可自动加固并接管。`
+      );
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
   const relayEnabled = mode === "chain" || mode === "relay_only";
   const useSocksExit = mode === "chain" || mode === "socks_only";
   const useChain = mode === "chain";
+  const isFullYaml = mode === "full_yaml";
 
   const handleParseOneLine = () => {
     const trimmed = oneLineSocks.trim();
@@ -140,6 +164,7 @@ export const StepMihomo: React.FC<Props> = ({
           }
         : null,
       useChain,
+      fullRawYaml: isFullYaml ? fullRawYaml : undefined,
     };
     await onGenerateConfig(req);
   };
@@ -215,18 +240,24 @@ export const StepMihomo: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 3-Scenario Selector */}
+      {/* 4-Scenario Selector */}
       <div className="space-y-2">
         <div className="text-xs font-semibold text-ink">
           先选一下你手头有哪些代理资源（选完后下面只显示你需要填的项）：
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             {
               id: "chain" as const,
               title: "普通节点 + 住宅出口",
               badge: "最稳推荐",
               desc: "先用机场/VPS加密提速，再走干净的海外住宅 IP 访问 Claude。",
+            },
+            {
+              id: "full_yaml" as const,
+              title: "导入完整 Clash YAML",
+              badge: "整份导入",
+              desc: "已有配好的单节点/多节点/链式 YAML？整份一键导入，自动加固防漏。",
             },
             {
               id: "relay_only" as const,
@@ -275,6 +306,58 @@ export const StepMihomo: React.FC<Props> = ({
       {/* Node Configuration Form */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-7">
+          {/* Full Clash YAML Import Card */}
+          {isFullYaml && (
+            <div className="panel-card rounded-xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-ink">
+                  <FileCode2 className="h-4 w-4 text-accent" />
+                  整份导入已有 Clash / Mihomo 配置文件
+                </div>
+                <div>
+                  <input
+                    ref={fullYamlInputRef}
+                    type="file"
+                    accept=".yaml,.yml,.txt"
+                    onChange={handleImportFullYamlFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fullYamlInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-accent bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-accent/90"
+                  >
+                    <FileUp className="h-3.5 w-3.5" />
+                    选择本地 .yaml 文件
+                  </button>
+                </div>
+              </div>
+
+              <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                完整保留你文件里的 <code>proxies</code>、<code>dialer-proxy</code> 链式代理与分组；保存时软件会自动改用冷门端口 <code>{mixedPort}</code>（避开 7890/7897）、强制开启托管 TUN、防国内 DNS 泄露，并自动拦截 IPv6 / QUIC / WebRTC STUN。
+              </p>
+
+              {fullYamlNote && (
+                <div className="mt-3 rounded-lg bg-ok-soft px-3 py-2 text-xs font-medium text-ok">
+                  {fullYamlNote}
+                </div>
+              )}
+
+              <div className="mt-3">
+                <label className="block text-xs text-ink-muted">
+                  或直接粘贴完整 YAML 内容（仅保存在你本机）：
+                </label>
+                <textarea
+                  rows={8}
+                  value={fullRawYaml}
+                  onChange={(e) => setFullRawYaml(e.target.value)}
+                  placeholder={"proxies:\n  - name: ...\nproxy-groups:\n  - name: ...\nrules:\n  - MATCH,..."}
+                  className="mt-1 w-full rounded-lg border border-surface-muted bg-canvas/50 p-3 font-mono text-xs focus:border-ink focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Relay Card */}
           {relayEnabled && (
             <div className="panel-card rounded-xl p-5">
